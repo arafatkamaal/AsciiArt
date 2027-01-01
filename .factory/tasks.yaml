@@ -1,0 +1,47 @@
+- id: TASK-1
+  title: Add --density <multiplier> option (default 1.0, e.g. 1.5 or 2.0) to
+    increase horizontal and vertical character resolution
+  body: >-
+    Generated from prompt:
+
+    Build a feature factory for AsciiArt to make generated pictures much more
+    dense and detailed:
+
+    - Add --density <multiplier> option (default 1.0, e.g. 1.5 or 2.0) to
+    increase horizontal and vertical character resolution
+
+    - Add Unicode quarter-block (2x2 subpixel) rendering mode (--mode
+    quarterblock) for sharper monochrome/color detail
+
+    - Add pytest tests for --density and quarterblock mode and update README.md
+- id: TASK-2
+  title: Add Unicode quarter-block (2x2 subpixel) rendering mode (--mode
+    quarterblock) for sharper monochrome/color detail
+  body: >-
+    Generated from prompt:
+
+    Build a feature factory for AsciiArt to make generated pictures much more
+    dense and detailed:
+
+    - Add --density <multiplier> option (default 1.0, e.g. 1.5 or 2.0) to
+    increase horizontal and vertical character resolution
+
+    - Add Unicode quarter-block (2x2 subpixel) rendering mode (--mode
+    quarterblock) for sharper monochrome/color detail
+
+    - Add pytest tests for --density and quarterblock mode and update README.md
+- id: TASK-3
+  title: Add pytest tests for --density and quarterblock mode and update README.md
+  body: >-
+    Generated from prompt:
+
+    Build a feature factory for AsciiArt to make generated pictures much more
+    dense and detailed:
+
+    - Add --density <multiplier> option (default 1.0, e.g. 1.5 or 2.0) to
+    increase horizontal and vertical character resolution
+
+    - Add Unicode quarter-block (2x2 subpixel) rendering mode (--mode
+    quarterblock) for sharper monochrome/color detail
+
+    - Add pytest tests for --density and quarterblock mode and update README.md
