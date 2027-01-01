@@ -9,7 +9,51 @@ from typing import Literal
 import numpy as np
 from PIL import Image, ImageOps
 
-RenderMode = Literal["halfblock", "braille", "ascii", "dense"]
+from .imaging import (
+    apply_tone,
+    edge_char,
+    floyd_steinberg,
+    load_rgb,
+    luminance,
+    resolve_width,
+    sobel_edges,
+)
+from .quadrants import QUADRANT_CHARS, best_color_partition, quadrant_char
+from .quarterblock import render_quarterblock
+
+# Historical private names, now owned by ascii_art.imaging.
+_apply_tone = apply_tone
+_edge_char = edge_char
+_floyd_steinberg = floyd_steinberg
+_load_rgb = load_rgb
+_luminance = luminance
+_resolve_width = resolve_width
+_sobel_edges = sobel_edges
+
+# Historical private name for the quarter-block renderer.
+_render_quarterblock = render_quarterblock
+
+RenderMode = Literal["halfblock", "quarterblock", "braille", "ascii", "dense"]
+
+_VALID_MODES: frozenset[str] = frozenset(["halfblock", "quarterblock", "braille", "ascii", "dense"])
+
+# Accepted spellings that all mean the 2x2 subpixel mode.
+MODE_ALIASES: dict[str, str] = {
+    "quarterblock": "quarterblock",
+    "quarter-block": "quarterblock",
+    "quarter_block": "quarterblock",
+}
+
+
+def normalize_mode(mode: str) -> RenderMode:
+    """Canonicalise a mode string (aliases included); reject unknown modes."""
+    canonical = MODE_ALIASES.get(mode, mode)
+    if canonical not in _VALID_MODES:
+        raise ValueError(
+            f"unknown render mode {mode!r}; expected one of {sorted(_VALID_MODES)}"
+        )
+    return canonical  # type: ignore[return-value]
+
 
 ASCII_RAMP_SHORT = " .:-=+*#%@"
 ASCII_RAMP_DENSE = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
@@ -50,6 +94,7 @@ class RenderOptions:
 
     def __post_init__(self) -> None:
         self.density = _validate_density(self.density)
+        self.mode = normalize_mode(self.mode)
 
 
 def _resolve_width(requested: int | None) -> int:
@@ -77,6 +122,11 @@ def _target_size(mode: RenderMode, cols: int, aspect: float) -> tuple[int, int]:
         return cols, target_h
     if mode == "braille":
         return cols * 2, max(4, round(cols * aspect * 2.0))
+    if mode == "quarterblock":
+        target_h = max(2, round(cols * aspect))
+        if target_h % 2 != 0:
+            target_h += 1
+        return cols * 2, target_h
     # Terminal characters are roughly 2x taller than wide
     return cols, max(1, round(cols * aspect * 0.5))
 
@@ -245,6 +295,7 @@ def _render_ascii(rgb: np.ndarray, opts: RenderOptions) -> str:
 def render_image(image_path: Path, opts: RenderOptions | None = None) -> str:
     """Renders an image file into high-precision terminal ASCII/Unicode art."""
     opts = opts or RenderOptions()
+    opts.mode = normalize_mode(opts.mode)
     cols = _effective_columns(_resolve_width(opts.width), opts.density)
 
     with Image.open(image_path) as img:
@@ -258,6 +309,24 @@ def render_image(image_path: Path, opts: RenderOptions | None = None) -> str:
 
     if opts.mode == "halfblock":
         return _render_halfblock(rgb, opts.color)
+    if opts.mode == "quarterblock":
+        return render_quarterblock(rgb, color=opts.color, dither=opts.dither)
     if opts.mode == "braille":
         return _render_braille(rgb, opts)
     return _render_ascii(rgb, opts)
+
+
+__all__ = [
+    "ASCII_RAMP_DENSE",
+    "ASCII_RAMP_SHORT",
+    "BRAILLE_BITS",
+    "MODE_ALIASES",
+    "QUADRANT_CHARS",
+    "RenderMode",
+    "RenderOptions",
+    "best_color_partition",
+    "normalize_mode",
+    "quadrant_char",
+    "render_image",
+    "render_quarterblock",
+]
