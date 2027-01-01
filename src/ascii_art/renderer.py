@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -9,7 +8,49 @@ from typing import Literal
 import numpy as np
 from PIL import Image, ImageOps
 
-RenderMode = Literal["halfblock", "braille", "ascii", "dense"]
+from .imaging import (
+    apply_tone,
+    edge_char,
+    floyd_steinberg,
+    load_rgb,
+    luminance,
+    resolve_width,
+    sobel_edges,
+)
+from .quadrants import QUADRANT_CHARS, best_color_partition, quadrant_char
+from .quarterblock import render_quarterblock
+
+# Historical private names, now owned by ascii_art.imaging.
+_apply_tone = apply_tone
+_edge_char = edge_char
+_floyd_steinberg = floyd_steinberg
+_load_rgb = load_rgb
+_luminance = luminance
+_resolve_width = resolve_width
+_sobel_edges = sobel_edges
+
+# Historical private name for the quarter-block renderer.
+_render_quarterblock = render_quarterblock
+
+RenderMode = Literal["halfblock", "quarterblock", "braille", "ascii", "dense"]
+
+_VALID_MODES: frozenset[str] = frozenset(["halfblock", "quarterblock", "braille", "ascii", "dense"])
+
+# Accepted spellings that all mean the 2x2 subpixel mode.
+MODE_ALIASES: dict[str, str] = {
+    "quarterblock": "quarterblock",
+    "quarter-block": "quarterblock",
+    "quarter_block": "quarterblock",
+}
+
+
+def normalize_mode(mode: str) -> RenderMode:
+    """Canonicalise a mode string (aliases included); reject unknown modes."""
+    canonical = MODE_ALIASES.get(mode, mode)
+    if canonical not in _VALID_MODES:
+        raise ValueError(f"unknown render mode {mode!r}; expected one of {sorted(_VALID_MODES)}")
+    return canonical  # type: ignore[return-value]
+
 
 ASCII_RAMP_SHORT = " .:-=+*#%@"
 ASCII_RAMP_DENSE = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
@@ -50,13 +91,9 @@ class RenderOptions:
 
     def __post_init__(self) -> None:
         self.density = _validate_density(self.density)
-
-
-def _resolve_width(requested: int | None) -> int:
-    if requested is not None and requested > 0:
-        return requested
-    cols = shutil.get_terminal_size(fallback=(100, 40)).columns
-    return max(20, min(cols, 160))
+        # Accept "quarter-block"/"quarter_block" spellings and fail loudly
+        # on unknown modes instead of silently falling back to ascii.
+        self.mode = normalize_mode(self.mode)
 
 
 def _effective_columns(cols: int, density: float) -> int:
@@ -77,78 +114,17 @@ def _target_size(mode: RenderMode, cols: int, aspect: float) -> tuple[int, int]:
         return cols, target_h
     if mode == "braille":
         return cols * 2, max(4, round(cols * aspect * 2.0))
+    if mode == "quarterblock":
+        # 2 subpixels per column; a cell is ~2x taller than wide, so the
+        # subpixel height that preserves aspect is cols * aspect (the
+        # renderer's rows are half that, each row physically 2x tall).
+        target_w = cols * 2
+        target_h = max(2, round(cols * aspect))
+        if target_h % 2 != 0:
+            target_h += 1
+        return target_w, target_h
     # Terminal characters are roughly 2x taller than wide
     return cols, max(1, round(cols * aspect * 0.5))
-
-
-def _load_rgb(image_path: Path, target_w: int, target_h: int) -> np.ndarray:
-    with Image.open(image_path) as img:
-        img = ImageOps.exif_transpose(img).convert("RGB")
-        resized = img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-        return np.asarray(resized, dtype=np.float32)
-
-
-def _apply_tone(arr: np.ndarray, contrast: float, gamma: float, invert: bool) -> np.ndarray:
-    norm = np.clip(arr / 255.0, 0.0, 1.0)
-    if gamma != 1.0:
-        norm = np.power(norm, 1.0 / max(gamma, 1e-3))
-    if contrast != 1.0:
-        norm = np.clip((norm - 0.5) * contrast + 0.5, 0.0, 1.0)
-    if invert:
-        norm = 1.0 - norm
-    return norm * 255.0
-
-
-def _luminance(rgb: np.ndarray) -> np.ndarray:
-    return 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
-
-
-def _floyd_steinberg(gray: np.ndarray, levels: int) -> np.ndarray:
-    out = gray.astype(np.float32).copy()
-    h, w = out.shape
-    step = 255.0 / max(levels - 1, 1)
-    for y in range(h):
-        for x in range(w):
-            old = out[y, x]
-            new = round(old / step) * step
-            out[y, x] = np.clip(new, 0.0, 255.0)
-            err = old - out[y, x]
-            if x + 1 < w:
-                out[y, x + 1] += err * (7.0 / 16.0)
-            if y + 1 < h:
-                if x > 0:
-                    out[y + 1, x - 1] += err * (3.0 / 16.0)
-                out[y + 1, x] += err * (5.0 / 16.0)
-                if x + 1 < w:
-                    out[y + 1, x + 1] += err * (1.0 / 16.0)
-    return np.clip(out, 0.0, 255.0)
-
-
-def _sobel_edges(gray: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    padded = np.pad(gray, 1, mode="edge")
-    gx = (
-        -padded[:-2, :-2] + padded[:-2, 2:]
-        - 2.0 * padded[1:-1, :-2] + 2.0 * padded[1:-1, 2:]
-        - padded[2:, :-2] + padded[2:, 2:]
-    )
-    gy = (
-        -padded[:-2, :-2] - 2.0 * padded[:-2, 1:-1] - padded[:-2, 2:]
-        + padded[2:, :-2] + 2.0 * padded[2:, 1:-1] + padded[2:, 2:]
-    )
-    mag = np.hypot(gx, gy)
-    angle = np.arctan2(gy, gx)
-    return mag, angle
-
-
-def _edge_char(angle_rad: float) -> str:
-    deg = (np.degrees(angle_rad) + 180.0) % 180.0
-    if deg < 22.5 or deg >= 157.5:
-        return "|"
-    if deg < 67.5:
-        return "/"
-    if deg < 112.5:
-        return "-"
-    return "\\"
 
 
 def _render_halfblock(rgb: np.ndarray, color: bool) -> str:
@@ -168,7 +144,9 @@ def _render_halfblock(rgb: np.ndarray, color: bool) -> str:
             else:
                 tl = 0.2126 * tr + 0.7152 * tg + 0.0722 * tb
                 bl = 0.2126 * br + 0.7152 * bg + 0.0722 * bb
-                row_parts.append("\u2588" if tl > 127 and bl > 127 else "\u2580" if tl > 127 else "\u2584" if bl > 127 else " ")
+                row_parts.append(
+                    "\u2588" if tl > 127 and bl > 127 else "\u2580" if tl > 127 else "\u2584" if bl > 127 else " "
+                )
         if color:
             row_parts.append("\x1b[0m")
         lines.append("".join(row_parts))
@@ -245,6 +223,8 @@ def _render_ascii(rgb: np.ndarray, opts: RenderOptions) -> str:
 def render_image(image_path: Path, opts: RenderOptions | None = None) -> str:
     """Renders an image file into high-precision terminal ASCII/Unicode art."""
     opts = opts or RenderOptions()
+    opts.mode = normalize_mode(opts.mode)
+    opts.density = _validate_density(opts.density)
     cols = _effective_columns(_resolve_width(opts.width), opts.density)
 
     with Image.open(image_path) as img:
@@ -258,6 +238,25 @@ def render_image(image_path: Path, opts: RenderOptions | None = None) -> str:
 
     if opts.mode == "halfblock":
         return _render_halfblock(rgb, opts.color)
+    if opts.mode == "quarterblock":
+        return render_quarterblock(rgb, color=opts.color, dither=opts.dither)
     if opts.mode == "braille":
         return _render_braille(rgb, opts)
     return _render_ascii(rgb, opts)
+
+
+__all__ = [
+    "ASCII_RAMP_DENSE",
+    "ASCII_RAMP_SHORT",
+    "BRAILLE_BITS",
+    "MODE_ALIASES",
+    "QUADRANT_CHARS",
+    "RenderMode",
+    "RenderOptions",
+    "_validate_density",
+    "best_color_partition",
+    "normalize_mode",
+    "quadrant_char",
+    "render_image",
+    "render_quarterblock",
+]

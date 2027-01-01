@@ -1,7 +1,7 @@
 [project]
 name = "asciiart"
 version = "0.1.0"
-description = "High-precision photograph-to-terminal ASCII/Unicode art CLI with 24-bit truecolor, half-block, Braille, and edge-aware rendering."
+description = "High-precision photograph-to-terminal ASCII/Unicode art CLI with 24-bit truecolor, half-block, quarter-block, Braille, and edge-aware rendering."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
