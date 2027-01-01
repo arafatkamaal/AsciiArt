@@ -24,6 +24,17 @@ flowchart LR
 - **`braille`**: Uses 2x4 Unicode Braille matrices (`⠀`–`⣿`) with Floyd-Steinberg dithering for ultra-sharp line detail.
 - **`ascii` / `dense`**: Classic ASCII density ramps with perceptual luminance (`0.2126R + 0.7152G + 0.0722B`), optional Floyd-Steinberg dithering, Sobel edge-aware highlights, and 24-bit ANSI color.
 
+## Resolution: `--width` and `--density`
+
+`--width` sets the base output width in terminal columns. `--density MULTIPLIER` (default `1.0`) scales that resolution on **both axes** for every mode: the effective width is `round(width * density)` columns (at least 1), and the height follows from the image aspect ratio, so `--density 2.0` doubles the character count in each dimension and `--density 0.5` halves it. It composes with all modes, including `quarterblock`:
+
+```bash
+uv run asciiart path/to/photo.jpg --mode quarterblock --width 100 --density 1.5
+uv run asciiart path/to/photo.jpg --mode halfblock --width 80 --density 2.0
+```
+
+The density must be a positive finite number; `0`, negative values, `inf`, and `nan` are rejected.
+
 ## Quickstart
 
 ```bash
@@ -31,5 +42,6 @@ uv sync
 uv run asciiart path/to/photo.jpg
 uv run asciiart path/to/photo.jpg --mode braille --dither --width 100
 uv run asciiart path/to/photo.jpg --mode quarterblock --width 100
+uv run asciiart path/to/photo.jpg --mode quarterblock --width 100 --density 1.5
 uv run asciiart path/to/photo.jpg --mode ascii --no-color --contrast 1.3
 ```
