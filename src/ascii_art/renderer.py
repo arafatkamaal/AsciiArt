@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,17 @@ BRAILLE_BITS = (
 )
 
 
+def _validate_density(density: float) -> float:
+    """Returns ``density`` as a float, rejecting non-positive/non-finite values."""
+    try:
+        value = float(density)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"density must be a positive finite number, got {density!r}") from exc
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"density must be a positive finite number, got {density!r}")
+    return value
+
+
 @dataclass
 class RenderOptions:
     mode: RenderMode = "halfblock"
@@ -34,6 +46,10 @@ class RenderOptions:
     gamma: float = 1.0
     invert: bool = False
     edges: bool = True
+    density: float = 1.0
+
+    def __post_init__(self) -> None:
+        self.density = _validate_density(self.density)
 
 
 def _resolve_width(requested: int | None) -> int:
@@ -41,6 +57,28 @@ def _resolve_width(requested: int | None) -> int:
         return requested
     cols = shutil.get_terminal_size(fallback=(100, 40)).columns
     return max(20, min(cols, 160))
+
+
+def _effective_columns(cols: int, density: float) -> int:
+    """Scales the column count by ``density`` (at least one column).
+
+    Height is derived from this column count and the image aspect ratio in
+    :func:`_target_size`, so a single multiplier raises resolution on both axes.
+    """
+    return max(1, round(cols * _validate_density(density)))
+
+
+def _target_size(mode: RenderMode, cols: int, aspect: float) -> tuple[int, int]:
+    """Pixel dimensions to sample for ``cols`` output columns at ``aspect`` (h/w)."""
+    if mode == "halfblock":
+        target_h = max(2, round(cols * aspect))
+        if target_h % 2 != 0:
+            target_h += 1
+        return cols, target_h
+    if mode == "braille":
+        return cols * 2, max(4, round(cols * aspect * 2.0))
+    # Terminal characters are roughly 2x taller than wide
+    return cols, max(1, round(cols * aspect * 0.5))
 
 
 def _load_rgb(image_path: Path, target_w: int, target_h: int) -> np.ndarray:
@@ -207,25 +245,13 @@ def _render_ascii(rgb: np.ndarray, opts: RenderOptions) -> str:
 def render_image(image_path: Path, opts: RenderOptions | None = None) -> str:
     """Renders an image file into high-precision terminal ASCII/Unicode art."""
     opts = opts or RenderOptions()
-    cols = _resolve_width(opts.width)
+    cols = _effective_columns(_resolve_width(opts.width), opts.density)
 
     with Image.open(image_path) as img:
         orig_w, orig_h = ImageOps.exif_transpose(img).size
 
     aspect = orig_h / max(orig_w, 1)
-
-    if opts.mode == "halfblock":
-        target_w = cols
-        target_h = max(2, round(cols * aspect))
-        if target_h % 2 != 0:
-            target_h += 1
-    elif opts.mode == "braille":
-        target_w = cols * 2
-        target_h = max(4, round(cols * aspect * 2.0))
-    else:
-        # Terminal characters are roughly 2x taller than wide
-        target_w = cols
-        target_h = max(1, round(cols * aspect * 0.5))
+    target_w, target_h = _target_size(opts.mode, cols, aspect)
 
     rgb = _load_rgb(image_path, target_w, target_h)
     rgb = _apply_tone(rgb, opts.contrast, opts.gamma, opts.invert)
