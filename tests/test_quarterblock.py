@@ -10,18 +10,27 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import ascii_art
 from ascii_art.quadrants import (
     BIT_BL,
     BIT_BR,
     BIT_TL,
     BIT_TR,
+    QUADRANT_BLOCK_CHARS,
     QUADRANT_CHARS,
+    QUARTER_BLOCK_CHARS,
     best_color_partition,
+    luminance_of,
     mask_from_booleans,
     quadrant_char,
 )
 from ascii_art.quarterblock import render_quarterblock
-from ascii_art.renderer import RenderOptions, normalize_mode, render_image
+from ascii_art.renderer import (
+    RenderOptions,
+    _render_quarterblock,
+    normalize_mode,
+    render_image,
+)
 
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
@@ -84,6 +93,24 @@ def test_quadrant_char_rejects_out_of_range_masks() -> None:
         quadrant_char(16)
 
 
+def test_quadrant_char_aliases_are_the_same_table() -> None:
+    assert QUADRANT_BLOCK_CHARS is QUADRANT_CHARS
+    assert QUARTER_BLOCK_CHARS is QUADRANT_CHARS
+
+
+def test_luminance_of_uses_rec709_weights() -> None:
+    assert luminance_of((255, 0, 0)) == pytest.approx(0.2126 * 255)
+    assert luminance_of((0, 255, 0)) == pytest.approx(0.7152 * 255)
+    assert luminance_of((0, 0, 255)) == pytest.approx(0.0722 * 255)
+    assert luminance_of(BLACK) == 0.0
+
+
+def test_package_and_renderer_reexport_the_quarterblock_renderer() -> None:
+    assert ascii_art.render_quarterblock is render_quarterblock
+    assert ascii_art.quadrant_char is quadrant_char
+    assert _render_quarterblock is render_quarterblock
+
+
 def test_mask_from_booleans_uses_reading_order_bits() -> None:
     assert mask_from_booleans(False, False, False, False) == 0
     assert mask_from_booleans(True, False, False, False) == BIT_TL
@@ -144,6 +171,31 @@ def test_best_partition_averages_group_colours_for_rich_cells() -> None:
     assert best.background == (0, 0, 200)
     assert best.char == "\u2580"
     assert best.error == pytest.approx(4.0)
+
+
+def test_best_partition_solid_black_and_white_are_full_blocks() -> None:
+    black = best_color_partition([BLACK, BLACK, BLACK, BLACK])
+    assert (black.mask, black.char, black.foreground, black.background, black.error) == (
+        0xF, "\u2588", BLACK, BLACK, 0.0,
+    )
+    white = best_color_partition([WHITE, WHITE, WHITE, WHITE])
+    assert (white.mask, white.char, white.foreground, white.background, white.error) == (
+        0xF, "\u2588", WHITE, WHITE, 0.0,
+    )
+
+
+def test_best_partition_three_to_one_split() -> None:
+    best = best_color_partition([WHITE, WHITE, WHITE, BLACK])
+    assert (best.mask, best.char) == (BIT_TL | BIT_TR | BIT_BL, "\u259b")
+    assert best.foreground == WHITE
+    assert best.background == BLACK
+    assert best.error == 0.0
+
+
+def test_best_partition_clips_out_of_range_channels() -> None:
+    best = best_color_partition([(300, -10, 0)] * 4)
+    assert best.foreground == (255, 0, 0)
+    assert best.background == (255, 0, 0)
 
 
 def test_best_partition_rejects_wrong_number_of_subpixels() -> None:
@@ -219,6 +271,17 @@ def test_odd_dimensions_are_edge_padded_to_whole_cells() -> None:
 
     single = render_quarterblock(np.full((1, 1, 3), 255.0), color=False)
     assert single == "\u2588"
+
+
+def test_single_row_and_odd_width_are_edge_padded() -> None:
+    # One source row pads to a whole 2x2 cell row; three columns pad to two cells.
+    assert render_quarterblock(np.full((1, 4, 3), 255.0), color=False) == "\u2588\u2588"
+    assert render_quarterblock(np.full((2, 3, 3), 255.0), color=False) == "\u2588\u2588"
+
+
+def test_colour_rendering_clips_out_of_range_channels() -> None:
+    art = render_quarterblock(np.full((2, 2, 3), (300.0, -10.0, 0.0)), color=True)
+    assert art == "\x1b[38;2;255;0;0;48;2;255;0;0m\u2588\x1b[0m"
 
 
 def test_left_right_subpixels_are_distinguishable_unlike_halfblock() -> None:
@@ -398,3 +461,69 @@ def test_cli_help_advertises_quarterblock() -> None:
         text=True,
     )
     assert "quarterblock" in res.stdout
+
+
+def test_render_image_quarterblock_monochrome_dither(tmp_path: Path) -> None:
+    # End-to-end: --dither reaches the quarterblock monochrome threshold.
+    path = save_pixels(tmp_path / "grey.png", [[(128, 128, 128)] * 8, [(128, 128, 128)] * 8])
+    undithered = render_image(
+        path, RenderOptions(mode="quarterblock", width=4, color=False, contrast=1.0)
+    )
+    dithered = render_image(
+        path, RenderOptions(mode="quarterblock", width=4, color=False, contrast=1.0, dither=True)
+    )
+    assert undithered == "\u2588" * 4
+    assert dithered == "\u259a" * 4
+
+
+def test_render_image_quarterblock_gamma_affects_threshold(tmp_path: Path) -> None:
+    # Tone mapping runs before rendering: gamma 0.5 darkens mid-grey below
+    # the monochrome threshold, gamma 2.0 lifts it above.
+    path = save_pixels(tmp_path / "grey.png", [[(128, 128, 128), (128, 128, 128)]] * 2)
+    dark = render_image(
+        path, RenderOptions(mode="quarterblock", width=1, color=False, contrast=1.0, gamma=0.5)
+    )
+    bright = render_image(
+        path, RenderOptions(mode="quarterblock", width=1, color=False, contrast=1.0, gamma=2.0)
+    )
+    assert dark == " "
+    assert bright == "\u2588"
+
+
+@pytest.mark.parametrize("alias", ["quarterblock", "quarter-block", "quarter_block"])
+def test_cli_quarterblock_mode_aliases_match_canonical(tmp_path: Path, alias: str) -> None:
+    path = save_pixels(
+        tmp_path / "cells.png",
+        [
+            [WHITE, BLACK, BLACK, BLACK],
+            [BLACK, BLACK, WHITE, BLACK],
+        ],
+    )
+
+    def run(mode: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable, "-m", "ascii_art.cli", str(path),
+                "--mode", mode, "--width", "2", "--no-color", "--contrast", "1.0",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    assert run(alias).stdout == run("quarterblock").stdout == "\u2598\u2596\n"
+
+
+@pytest.mark.parametrize("choice", ["quarterblock", "quarter-block", "quarter_block"])
+def test_cli_quarterblock_dither_flag(tmp_path: Path, choice: str) -> None:
+    path = save_pixels(tmp_path / "grey.png", [[(128, 128, 128)] * 8, [(128, 128, 128)] * 8])
+    res = subprocess.run(
+        [
+            sys.executable, "-m", "ascii_art.cli", str(path),
+            "--mode", choice, "--width", "4", "--no-color", "--contrast", "1.0", "--dither",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert res.stdout == "\u259a" * 4 + "\n"
