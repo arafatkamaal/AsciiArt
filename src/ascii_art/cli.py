@@ -15,9 +15,9 @@ def main() -> None:
     parser.add_argument(
         "-m",
         "--mode",
-        choices=["halfblock", "braille", "ascii", "dense"],
+        choices=["halfblock", "quarterblock", "quarter-block", "quarter_block", "braille", "ascii", "dense"],
         default="halfblock",
-        help="Rendering mode (default: halfblock)",
+        help="Rendering mode (default: halfblock). quarterblock: 2x2 subpixel Unicode quadrants",
     )
     parser.add_argument("-w", "--width", type=int, default=None, help="Output width in terminal columns")
     parser.add_argument("--no-color", action="store_true", help="Disable 24-bit ANSI truecolor output")
